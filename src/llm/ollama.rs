@@ -1,15 +1,16 @@
-use std::sync::Arc;
-use async_trait::async_trait;
-use serde_json::json;
-use reqwest::Client;
-use crate::error::{Result, Error};
+use super::{Llm, LlmConfig, LlmResponse};
+use crate::error::{Error, Result};
 use crate::prompt::PromptTemplate;
 use crate::tools::ToolRegistry;
-use super::{Llm, LlmConfig, LlmResponse};
+use async_trait::async_trait;
+use reqwest::Client;
+use serde_json::json;
+use std::sync::Arc;
 
 pub struct OllamaLlm {
     config: LlmConfig,
     client: Client,
+    #[allow(dead_code)]
     tools: Arc<ToolRegistry>,
     prompt_template: PromptTemplate,
 }
@@ -17,7 +18,7 @@ pub struct OllamaLlm {
 impl OllamaLlm {
     pub fn new(config: LlmConfig, tools: Arc<ToolRegistry>) -> Result<Self> {
         let prompt_template = PromptTemplate::new(tools.clone());
-        Ok(Self { 
+        Ok(Self {
             config,
             client: Client::new(),
             tools,
@@ -31,17 +32,18 @@ impl Llm for OllamaLlm {
     fn name(&self) -> &str {
         "ollama"
     }
-    
+
     async fn generate(&self, user_prompt: &str) -> Result<LlmResponse> {
         let prompt = self.prompt_template.format(user_prompt)?;
         // Default to localhost:11434 if model_path doesn't specify a host
         let base_url = if self.config.model_path.contains("://") {
             self.config.model_path.clone()
         } else {
-            format!("http://localhost:11434/api/generate")
+            "http://localhost:11434/api/generate".to_string()
         };
 
-        let response = self.client
+        let response = self
+            .client
             .post(&base_url)
             .json(&json!({
                 "model": self.config.model_path,
@@ -58,7 +60,8 @@ impl Llm for OllamaLlm {
             .await
             .map_err(|e| Error::Llm(format!("Failed to parse Ollama response: {}", e)))?;
 
-        let response_text = json["response"].as_str()
+        let response_text = json["response"]
+            .as_str()
             .ok_or_else(|| Error::Llm("Missing 'response' field in Ollama response".into()))?
             .to_string();
 
@@ -73,9 +76,13 @@ impl Llm for OllamaLlm {
                 break;
             }
 
-            if let Some((result, needs_more)) = self.prompt_template.handle_response(&current_response).await? {
+            if let Some((result, needs_more)) = self
+                .prompt_template
+                .handle_response(&current_response)
+                .await?
+            {
                 if !final_response.is_empty() {
-                    final_response.push_str("\n");
+                    final_response.push('\n');
                 }
                 final_response.push_str(&result);
 
@@ -84,8 +91,12 @@ impl Llm for OllamaLlm {
                 }
 
                 // Get follow-up from Ollama
-                let follow_up = format!("{}\n\nTool output: {}\n\nContinue with your response:", prompt, result);
-                let response = self.client
+                let follow_up = format!(
+                    "{}\n\nTool output: {}\n\nContinue with your response:",
+                    prompt, result
+                );
+                let response = self
+                    .client
                     .post(&base_url)
                     .json(&json!({
                         "model": self.config.model_path,
@@ -102,8 +113,11 @@ impl Llm for OllamaLlm {
                     .await
                     .map_err(|e| Error::Llm(format!("Failed to parse Ollama response: {}", e)))?;
 
-                current_response = json["response"].as_str()
-                    .ok_or_else(|| Error::Llm("Missing 'response' field in Ollama response".into()))?
+                current_response = json["response"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        Error::Llm("Missing 'response' field in Ollama response".into())
+                    })?
                     .to_string();
             } else {
                 break;
@@ -113,10 +127,14 @@ impl Llm for OllamaLlm {
         }
 
         Ok(LlmResponse {
-            text: if !final_response.is_empty() { final_response } else { current_response },
+            text: if !final_response.is_empty() {
+                final_response
+            } else {
+                current_response
+            },
         })
     }
-    
+
     fn config(&self) -> &LlmConfig {
         &self.config
     }

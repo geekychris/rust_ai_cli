@@ -1,6 +1,6 @@
+use crate::error::{Error, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use crate::error::{Result, Error};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -39,7 +39,14 @@ impl Confirmer for TtyConfirmer {
             return false;
         }
         let mut err = std::io::stderr();
-        if write!(err, "Allow the model to run:\n  {}\nProceed? [y/N] ", action).is_err() || err.flush().is_err() {
+        if write!(
+            err,
+            "Allow the model to run:\n  {}\nProceed? [y/N] ",
+            action
+        )
+        .is_err()
+            || err.flush().is_err()
+        {
             return false;
         }
         let mut line = String::new();
@@ -59,7 +66,9 @@ pub(crate) async fn ask(confirmer: &Arc<dyn Confirmer>, action: String) -> Resul
     if approved {
         Ok(())
     } else {
-        Err(Error::Tool("action refused: not confirmed by the user (use --yes to pre-approve)".to_string()))
+        Err(Error::Tool(
+            "action refused: not confirmed by the user (use --yes to pre-approve)".to_string(),
+        ))
     }
 }
 
@@ -90,11 +99,11 @@ impl ToolRegistry {
             tools: HashMap::new(),
         }
     }
-    
+
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.name().to_string(), tool);
     }
-    
+
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).cloned()
     }
@@ -102,34 +111,47 @@ impl ToolRegistry {
     pub fn validate_args(&self, tool_name: &str, args: &ToolArgs) -> Result<()> {
         match tool_name {
             "file" => {
-                let operation = args.args.get("operation")
-                    .ok_or_else(|| Error::Tool("file tool requires 'operation' argument".to_string()))?;
-                
-                args.args.get("path")
+                let operation = args.args.get("operation").ok_or_else(|| {
+                    Error::Tool("file tool requires 'operation' argument".to_string())
+                })?;
+
+                args.args
+                    .get("path")
                     .ok_or_else(|| Error::Tool("file tool requires 'path' argument".to_string()))?;
-                
+
                 match operation.as_str() {
                     "write" | "append" => {
-                        args.args.get("content")
-                            .ok_or_else(|| Error::Tool(format!("file tool {} operation requires 'content' argument", operation)))?;
+                        args.args.get("content").ok_or_else(|| {
+                            Error::Tool(format!(
+                                "file tool {} operation requires 'content' argument",
+                                operation
+                            ))
+                        })?;
                     }
                     "read" | "list" => {}
-                    _ => return Err(Error::Tool(format!("Unknown file operation: {}", operation)))
+                    _ => {
+                        return Err(Error::Tool(format!(
+                            "Unknown file operation: {}",
+                            operation
+                        )))
+                    }
                 }
             }
             "directory" => {
-                args.args.get("path")
-                    .ok_or_else(|| Error::Tool("directory tool requires 'path' argument".to_string()))?;
+                args.args.get("path").ok_or_else(|| {
+                    Error::Tool("directory tool requires 'path' argument".to_string())
+                })?;
             }
             "shell" => {
-                args.args.get("command")
-                    .ok_or_else(|| Error::Tool("shell tool requires 'command' argument".to_string()))?;
+                args.args.get("command").ok_or_else(|| {
+                    Error::Tool("shell tool requires 'command' argument".to_string())
+                })?;
             }
-            _ => return Err(Error::Tool(format!("Unknown tool: {}", tool_name)))
+            _ => return Err(Error::Tool(format!("Unknown tool: {}", tool_name))),
         }
         Ok(())
     }
-    
+
     pub fn list(&self) -> Vec<(String, String)> {
         self.tools
             .iter()

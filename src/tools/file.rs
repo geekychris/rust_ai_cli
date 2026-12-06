@@ -1,9 +1,9 @@
+use super::{ask, Confirmer, DenyConfirmer, Tool, ToolArgs, ToolResponse};
+use crate::error::{Error, Result};
 use async_trait::async_trait;
+use std::sync::Arc;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
-use crate::error::{Result, Error};
-use std::sync::Arc;
-use super::{ask, Confirmer, DenyConfirmer, Tool, ToolArgs, ToolResponse};
 
 pub struct FileTool {
     confirmer: Arc<dyn Confirmer>,
@@ -26,44 +26,54 @@ impl Tool for FileTool {
     fn name(&self) -> &str {
         "file"
     }
-    
+
     fn description(&self) -> &str {
         "Read, write, append, or list directory entries"
     }
-    
+
     async fn execute(&self, args: ToolArgs) -> Result<ToolResponse> {
-        let operation = args.args.get("operation")
+        let operation = args
+            .args
+            .get("operation")
             .ok_or_else(|| Error::Tool("operation argument required".to_string()))?;
-        
+
         match operation.as_str() {
             "read" => {
-                let path = args.args.get("path")
+                let path = args
+                    .args
+                    .get("path")
                     .ok_or_else(|| Error::Tool("path argument required".to_string()))?;
                 let content = fs::read_to_string(path).await?;
                 Ok(ToolResponse { output: content })
             }
-            
+
             "write" => {
-                let path = args.args.get("path")
+                let path = args
+                    .args
+                    .get("path")
                     .ok_or_else(|| Error::Tool("path argument required".to_string()))?;
-                let content = args.args.get("content")
-                    .ok_or_else(|| Error::Tool("content argument required for write".to_string()))?;
+                let content = args.args.get("content").ok_or_else(|| {
+                    Error::Tool("content argument required for write".to_string())
+                })?;
 
                 ask(&self.confirmer, format!("write file: {}", path)).await?;
                 let mut file = fs::File::create(path).await?;
                 file.write_all(content.as_bytes()).await?;
                 file.flush().await?;
-                
+
                 Ok(ToolResponse {
                     output: format!("File written: {}", path),
                 })
             }
-            
+
             "append" => {
-                let path = args.args.get("path")
+                let path = args
+                    .args
+                    .get("path")
                     .ok_or_else(|| Error::Tool("path argument required".to_string()))?;
-                let content = args.args.get("content")
-                    .ok_or_else(|| Error::Tool("content argument required for append".to_string()))?;
+                let content = args.args.get("content").ok_or_else(|| {
+                    Error::Tool("content argument required for append".to_string())
+                })?;
 
                 ask(&self.confirmer, format!("append to file: {}", path)).await?;
                 let mut file = fs::OpenOptions::new()
@@ -71,15 +81,15 @@ impl Tool for FileTool {
                     .create(true)
                     .open(path)
                     .await?;
-                
+
                 file.write_all(content.as_bytes()).await?;
                 file.flush().await?;
-                
+
                 Ok(ToolResponse {
                     output: format!("Content appended to: {}", path),
                 })
             }
-            
+
             "list" => {
                 let path = args.args.get("path").map(|s| s.as_str()).unwrap_or(".");
                 let mut entries = fs::read_dir(path).await?;
@@ -89,10 +99,12 @@ impl Tool for FileTool {
                     names.push(file_name.to_string_lossy().into_owned());
                 }
                 names.sort();
-                Ok(ToolResponse { output: names.join("\n") })
+                Ok(ToolResponse {
+                    output: names.join("\n"),
+                })
             }
-            
-            _ => Err(Error::Tool(format!("Unknown operation: {}", operation)))
+
+            _ => Err(Error::Tool(format!("Unknown operation: {}", operation))),
         }
     }
 }
@@ -114,7 +126,8 @@ mod tests {
     #[tokio::test]
     async fn file_write_and_append_refused_by_default() {
         for op in ["write", "append"] {
-            let p = std::env::temp_dir().join(format!("rustai1_file_{}_{}", op, std::process::id()));
+            let p =
+                std::env::temp_dir().join(format!("rustai1_file_{}_{}", op, std::process::id()));
             let _ = std::fs::remove_file(&p);
             let res = FileTool::new().execute(args(op, &p)).await;
             let created = p.exists();

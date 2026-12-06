@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use crate::error::{Error, Result};
+use crate::tools::{ToolArgs, ToolRegistry};
 use serde_json::Value;
-use crate::tools::{ToolRegistry, ToolArgs};
-use crate::error::{Result, Error};
+use std::sync::Arc;
 
 pub struct PromptTemplate {
     tools: Arc<ToolRegistry>,
@@ -13,7 +13,9 @@ impl PromptTemplate {
     }
 
     pub fn format(&self, prompt: &str) -> crate::error::Result<String> {
-        let tools = self.tools.list()
+        let tools = self
+            .tools
+            .list()
             .into_iter()
             .map(|(name, desc)| format!("- {}: {}", name, desc))
             .collect::<Vec<_>>()
@@ -74,14 +76,22 @@ User query: {}
         None
     }
 
-    pub async fn handle_response(&self, response: &str) -> crate::error::Result<Option<(String, bool)>> {
+    pub async fn handle_response(
+        &self,
+        response: &str,
+    ) -> crate::error::Result<Option<(String, bool)>> {
         if let Some(obj) = self.extract_first_json_object(response) {
             if let Ok(json) = serde_json::from_str::<Value>(&obj) {
-                if let (Some(tool_name), Some(args)) = (json["tool"].as_str(), json["args"].as_object()) {
-                    let tool = self.tools.get(tool_name)
+                if let (Some(tool_name), Some(args)) =
+                    (json["tool"].as_str(), json["args"].as_object())
+                {
+                    let tool = self
+                        .tools
+                        .get(tool_name)
                         .ok_or_else(|| Error::Tool(format!("Unknown tool: {}", tool_name)))?;
                     let args = ToolArgs {
-                        args: args.iter()
+                        args: args
+                            .iter()
                             .map(|(k, v)| {
                                 let value = match v {
                                     Value::String(s) => s.clone(),
@@ -92,15 +102,15 @@ User query: {}
                                 };
                                 Ok((k.clone(), value))
                             })
-                            .collect::<Result<_>>()?
+                            .collect::<Result<_>>()?,
                     };
-                    
+
                     // Validate arguments before execution
                     self.tools.validate_args(tool_name, &args)?;
-                    
+
                     let result = match tool.execute(args).await {
-                            Ok(result) => result.output,
-                            Err(e) => format!("Tool execution error: {}", e)
+                        Ok(result) => result.output,
+                        Err(e) => format!("Tool execution error: {}", e),
                     };
                     return Ok(Some((result, true)));
                 }
