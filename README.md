@@ -866,3 +866,7 @@ MIT License - see LICENSE file for details.
 **Status**: Alpha - API may change
 
 For questions, issues, or contributions, please visit the [repository](https://github.com/your-username/rustaicli).
+
+## Tool confirmation
+
+The `shell` tool and the `file` tool's `write`/`append` operations ask `[y/N]` (showing the exact command or path) before acting. With no interactive terminal they are refused. To pre-approve (off by default) pass `--yes` or set `RUSTAICLI_YES=1`.

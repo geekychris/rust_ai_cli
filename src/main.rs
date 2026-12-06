@@ -1,14 +1,21 @@
 mod error;
 mod llm;
-mod tools;
 mod prompt;
+mod tools;
 
-use std::{collections::HashMap, env, io::{self, Read}, sync::Arc};
+use std::{
+    collections::HashMap,
+    env,
+    io::{self, Read},
+    sync::Arc,
+};
 
 use clap::{ArgAction, Parser};
-use tools::{ToolRegistry, DirectoryTool, FileTool, ShellTool, ToolArgs};
-use llm::{Llm, LlmConfig, LlamaLlm, OllamaLlm};
-use error::{Result, Error};
+use error::{Error, Result};
+use llm::{LlamaLlm, Llm, LlmConfig, OllamaLlm};
+use tools::{
+    ApproveAll, Confirmer, DirectoryTool, FileTool, ShellTool, ToolArgs, ToolRegistry, TtyConfirmer,
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "rustaicli", version, about = "AI CLI with local LLM and tools", long_about = None)]
@@ -21,7 +28,7 @@ struct Cli {
     llm_type: String,
 
     /// Model name/path (for ollama, this is the model name like 'llama2')
-    #[arg(long, env = "RUSTAICLI_MODEL_PATH", default_value = "llama2")] 
+    #[arg(long, env = "RUSTAICLI_MODEL_PATH", default_value = "llama2")]
     model_path: String,
 
     /// Context size
@@ -31,6 +38,11 @@ struct Cli {
     /// Sampling temperature
     #[arg(long, env = "RUSTAICLI_TEMPERATURE", default_value_t = 0.7)]
     temperature: f32,
+
+    /// Pre-approve shell commands and file writes requested by the model
+    /// (off by default; otherwise each one is confirmed with a y/N prompt)
+    #[arg(long, env = "RUSTAICLI_YES", action = ArgAction::SetTrue)]
+    yes: bool,
 
     /// List available tools
     #[arg(long, action = ArgAction::SetTrue)]
@@ -45,11 +57,18 @@ struct Cli {
     tool_args: Vec<String>,
 }
 
-fn build_tool_registry() -> ToolRegistry {
+fn build_tool_registry(yes: bool) -> ToolRegistry {
+    let confirmer: Arc<dyn Confirmer> = if yes {
+        Arc::new(ApproveAll)
+    } else {
+        Arc::new(TtyConfirmer)
+    };
     let mut reg = ToolRegistry::new();
     reg.register(std::sync::Arc::new(DirectoryTool::new()));
-    reg.register(std::sync::Arc::new(FileTool::new()));
-    reg.register(std::sync::Arc::new(ShellTool::new()));
+    reg.register(std::sync::Arc::new(FileTool::with_confirmer(
+        confirmer.clone(),
+    )));
+    reg.register(std::sync::Arc::new(ShellTool::with_confirmer(confirmer)));
     reg
 }
 
@@ -59,7 +78,10 @@ fn parse_tool_kv(values: &[String]) -> Result<HashMap<String, String>> {
         if let Some((k, val)) = v.split_once('=') {
             map.insert(k.to_string(), val.to_string());
         } else {
-            return Err(Error::Tool(format!("Invalid --tool-arg '{}', expected key=value", v)));
+            return Err(Error::Tool(format!(
+                "Invalid --tool-arg '{}', expected key=value",
+                v
+            )));
         }
     }
     Ok(map)
@@ -71,7 +93,11 @@ fn read_stdin_if_piped() -> Result<Option<String>> {
     }
     let mut buf = String::new();
     io::stdin().read_to_string(&mut buf)?;
-    if buf.trim().is_empty() { Ok(None) } else { Ok(Some(buf)) }
+    if buf.trim().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(buf))
+    }
 }
 
 fn resolve_model_path(cli: &Cli) -> Result<String> {
@@ -81,19 +107,25 @@ fn resolve_model_path(cli: &Cli) -> Result<String> {
             return Ok(cli.model_path.clone());
         }
         if let Ok(p) = env::var("RUSTAICLI_MODEL_PATH") {
-            if !p.is_empty() { return Ok(p); }
+            if !p.is_empty() {
+                return Ok(p);
+            }
         }
         return Ok("llama2".to_string());
     }
-    
+
     // For other LLM types that need a file path
     if !cli.model_path.is_empty() {
         return Ok(cli.model_path.clone());
     }
     if let Ok(p) = env::var("RUSTAICLI_MODEL_PATH") {
-        if !p.is_empty() { return Ok(p); }
+        if !p.is_empty() {
+            return Ok(p);
+        }
     }
-    Err(Error::Config("Model path not provided. Use --model-path or RUSTAICLI_MODEL_PATH".into()))
+    Err(Error::Config(
+        "Model path not provided. Use --model-path or RUSTAICLI_MODEL_PATH".into(),
+    ))
 }
 
 #[tokio::main]
@@ -105,7 +137,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // Build tools
-    let registry = build_tool_registry();
+    let registry = build_tool_registry(cli.yes);
 
     if cli.list_tools {
         for (name, desc) in registry.list() {
@@ -115,7 +147,8 @@ async fn main() -> Result<()> {
     }
 
     if let Some(tool_name) = &cli.tool {
-        let tool = registry.get(tool_name)
+        let tool = registry
+            .get(tool_name)
             .ok_or_else(|| Error::Tool(format!("Unknown tool: {}", tool_name)))?;
         let args_map = parse_tool_kv(&cli.tool_args)?;
         let resp = tool.execute(ToolArgs { args: args_map }).await?;
@@ -126,8 +159,12 @@ async fn main() -> Result<()> {
     // Collect prompt input
     let stdin_text = read_stdin_if_piped()?;
     let mut prompt_parts = vec![];
-    if !cli.prompt.is_empty() { prompt_parts.push(cli.prompt.join(" ")); }
-    if let Some(s) = stdin_text { prompt_parts.push(s); }
+    if !cli.prompt.is_empty() {
+        prompt_parts.push(cli.prompt.join(" "));
+    }
+    if let Some(s) = stdin_text {
+        prompt_parts.push(s);
+    }
 
     if prompt_parts.is_empty() {
         eprintln!("No input provided. Pass a prompt or pipe data. Try --help for usage.");

@@ -1,6 +1,6 @@
+use crate::error::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use crate::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmConfig {
@@ -25,6 +25,7 @@ pub struct LlmResponse {
 }
 
 #[async_trait]
+#[allow(dead_code)]
 pub trait Llm: Send + Sync {
     fn name(&self) -> &str;
     async fn generate(&self, prompt: &str) -> Result<LlmResponse>;
