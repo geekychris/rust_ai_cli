@@ -55,3 +55,25 @@ impl Tool for ShellTool {
         Ok(ToolResponse { output: response })
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// A default ShellTool (no opt-in, no interactive user) must not run the
+    /// model-chosen command without confirmation.
+    #[tokio::test]
+    async fn shell_tool_refuses_without_confirmation() {
+        let marker = std::env::temp_dir().join(format!("rustai1_shell_{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let mut m = HashMap::new();
+        m.insert("command".to_string(), format!("touch {}", marker.display()));
+
+        let res = ShellTool::new().execute(ToolArgs { args: m }).await;
+        let ran = marker.exists();
+        let _ = std::fs::remove_file(&marker);
+
+        assert!(!ran, "shell command ran without user confirmation");
+        assert!(res.is_err(), "unconfirmed command should be refused");
+    }
+}
