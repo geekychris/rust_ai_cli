@@ -6,7 +6,7 @@ mod prompt;
 use std::{collections::HashMap, env, io::{self, Read}, sync::Arc};
 
 use clap::{ArgAction, Parser};
-use tools::{ToolRegistry, DirectoryTool, FileTool, ShellTool, ToolArgs};
+use tools::{Confirmer, ApproveAll, TtyConfirmer, ToolRegistry, DirectoryTool, FileTool, ShellTool, ToolArgs};
 use llm::{Llm, LlmConfig, LlamaLlm, OllamaLlm};
 use error::{Result, Error};
 
@@ -32,6 +32,11 @@ struct Cli {
     #[arg(long, env = "RUSTAICLI_TEMPERATURE", default_value_t = 0.7)]
     temperature: f32,
 
+    /// Pre-approve shell commands and file writes requested by the model
+    /// (off by default; otherwise each one is confirmed with a y/N prompt)
+    #[arg(long, env = "RUSTAICLI_YES", action = ArgAction::SetTrue)]
+    yes: bool,
+
     /// List available tools
     #[arg(long, action = ArgAction::SetTrue)]
     list_tools: bool,
@@ -45,11 +50,12 @@ struct Cli {
     tool_args: Vec<String>,
 }
 
-fn build_tool_registry() -> ToolRegistry {
+fn build_tool_registry(yes: bool) -> ToolRegistry {
+    let confirmer: Arc<dyn Confirmer> = if yes { Arc::new(ApproveAll) } else { Arc::new(TtyConfirmer) };
     let mut reg = ToolRegistry::new();
     reg.register(std::sync::Arc::new(DirectoryTool::new()));
-    reg.register(std::sync::Arc::new(FileTool::new()));
-    reg.register(std::sync::Arc::new(ShellTool::new()));
+    reg.register(std::sync::Arc::new(FileTool::with_confirmer(confirmer.clone())));
+    reg.register(std::sync::Arc::new(ShellTool::with_confirmer(confirmer)));
     reg
 }
 
@@ -105,7 +111,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // Build tools
-    let registry = build_tool_registry();
+    let registry = build_tool_registry(cli.yes);
 
     if cli.list_tools {
         for (name, desc) in registry.list() {

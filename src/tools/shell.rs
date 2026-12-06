@@ -1,13 +1,22 @@
 use async_trait::async_trait;
 use tokio::process::Command;
 use crate::error::{Result, Error};
-use super::{Tool, ToolArgs, ToolResponse};
+use std::sync::Arc;
+use super::{ask, Confirmer, DenyConfirmer, Tool, ToolArgs, ToolResponse};
 
-pub struct ShellTool;
+pub struct ShellTool {
+    confirmer: Arc<dyn Confirmer>,
+}
 
 impl ShellTool {
+    /// Safe default: every command is refused.
+    #[allow(dead_code)]
     pub fn new() -> Self {
-        Self
+        Self::with_confirmer(Arc::new(DenyConfirmer))
+    }
+
+    pub fn with_confirmer(confirmer: Arc<dyn Confirmer>) -> Self {
+        Self { confirmer }
     }
 }
 
@@ -24,7 +33,9 @@ impl Tool for ShellTool {
     async fn execute(&self, args: ToolArgs) -> Result<ToolResponse> {
         let command = args.args.get("command")
             .ok_or_else(|| Error::Tool("command argument required".to_string()))?;
-            
+
+        ask(&self.confirmer, format!("shell: {}", command)).await?;
+
         let shell = if cfg!(target_os = "windows") { "cmd" } else { "sh" };
         let shell_arg = if cfg!(target_os = "windows") { "/C" } else { "-c" };
         
@@ -75,5 +86,21 @@ mod tests {
 
         assert!(!ran, "shell command ran without user confirmation");
         assert!(res.is_err(), "unconfirmed command should be refused");
+    }
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+    use crate::tools::ApproveAll;
+    use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn shell_tool_runs_when_confirmed() {
+        let mut m = HashMap::new();
+        m.insert("command".to_string(), "echo hi".to_string());
+        let tool = ShellTool::with_confirmer(Arc::new(ApproveAll));
+        let out = tool.execute(ToolArgs { args: m }).await.unwrap();
+        assert!(out.output.contains("hi"));
     }
 }
